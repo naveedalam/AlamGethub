@@ -1,6 +1,6 @@
 /* Service worker: offline app shell + receives EPUBs shared from other Android apps. */
 importScripts('db.js');
-const CACHE = 'alam-reader-v1';
+const CACHE = 'alam-reader-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'lib/epub.min.js', 'lib/jszip.min.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

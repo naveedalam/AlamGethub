@@ -6,7 +6,7 @@
 
   // ---------- settings ----------
   const DEFAULTS = { theme: 'light', fontSize: 100, lineHeight: 1.5, margin: 1, font: '', flow: 'paginated',
-    justify: false, wake: false, sort: 'recent' };
+    justify: false, wake: false, sort: 'recent', spread: true };
   const MARGINS = [6, 16, 30, 52];
   const MARGIN_LABEL = ['XS', 'S', 'M', 'L'];
   let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('ar-settings') || '{}'));
@@ -274,7 +274,7 @@
 
   function buildRendition() {
     applyMargins();
-    const opts = { width: '100%', height: '100%', spread: 'none', flow: S.flow, allowScriptedContent: false };
+    const opts = { width: '100%', height: '100%', spread: S.spread ? 'auto' : 'none', minSpreadWidth: 700, flow: S.flow, allowScriptedContent: false };
     if (S.flow !== 'paginated') opts.manager = 'continuous';
     rendition = book.renderTo('viewer', opts);
     rendition.hooks.content.register((contents) => injectStyle(contents));
@@ -484,7 +484,13 @@
     if (cfi) rendition.display(cfi);
   });
 
-  window.addEventListener('resize', debounce(() => { if (rendition) rendition.resize(); }, 250));
+  let lastW = window.innerWidth;
+  window.addEventListener('resize', debounce(() => {
+    if (!rendition) return;
+    const w = window.innerWidth, crossed = (lastW >= 700) !== (w >= 700);
+    lastW = w;
+    if (crossed) reflow(); else rendition.resize();
+  }, 300));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (rec && book) DB.put('books', rec); }
     else if (S.wake && book) wake(true);
@@ -594,6 +600,7 @@
     $('#fontSel').value = S.font;
     $('#justifyChk').checked = S.justify;
     $('#wakeChk').checked = S.wake;
+    $('#spreadChk').checked = S.spread;
   }
   const change = (fn, relayout) => { fn(); saveSettings(); syncSettingsUI(); applyAppTheme(); if (relayout) reflow(); else restyle(); };
   $$('#themeSeg button').forEach(b => b.onclick = () => change(() => S.theme = b.dataset.v));
@@ -606,6 +613,7 @@
   $('#mUp').onclick = () => { if (S.margin < MARGINS.length - 1) change(() => S.margin++, true); };
   $('#fontSel').onchange = (e) => change(() => S.font = e.target.value);
   $('#justifyChk').onchange = (e) => change(() => S.justify = e.target.checked);
+  $('#spreadChk').onchange = (e) => change(() => S.spread = e.target.checked, true);
   $('#wakeChk').onchange = (e) => { S.wake = e.target.checked; saveSettings(); wake(S.wake); };
 
   let wakeLock = null;

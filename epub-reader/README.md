@@ -7,7 +7,7 @@ A small reader app that installs on your phone from the browser (it's a PWA). It
 - Paginated reading: tap the left or right edge, or swipe, to turn pages. Tap the middle to show the menu.
 - Day, Sepia, Night and pure-Black (AMOLED) themes.
 - Settings for text size, line spacing, margins and font (including a Nastaliq option for Urdu), plus justified text.
-- Page or scroll layout.
+- Page or scroll layout. On foldables like the Galaxy Z Fold, it shows two pages side by side when the phone is unfolded (you can turn this off in settings).
 - Table of contents, bookmarks and full-text search inside a book.
 - Remembers your position in every book. Shows the % read and how many pages are left in the chapter.
 - Optional "Keep screen on".
