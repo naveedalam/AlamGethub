@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a34">
+<meta name="description" content="Ad-free EPUB reader. Your books stay on your phone.">
+<title>Alam Reader</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="light">
+
+<!-- LIBRARY -->
+<section id="library" class="view">
+  <header class="topbar">
+    <h1>Alam Reader</h1>
+    <div class="actions">
+      <button id="sortBtn" class="icon-btn" aria-label="Sort" title="Sort">⇅</button>
+      <button id="libThemeBtn" class="icon-btn" aria-label="Toggle dark mode" title="Dark mode">◐</button>
+    </div>
+  </header>
+
+  <div class="search-wrap">
+    <input id="libSearch" type="search" placeholder="Search your books" autocomplete="off">
+  </div>
+
+  <div id="continue" class="continue hidden"></div>
+
+  <div id="grid" class="grid"></div>
+
+  <div id="empty" class="empty hidden">
+    <div class="empty-art">📚</div>
+    <h2>Your shelf is empty</h2>
+    <p>Tap <b>+</b> to add EPUB files from your phone (Downloads, Z-Library folder, Drive…).</p>
+    <p class="muted">Books are stored only on this device. No account, no ads, no tracking.</p>
+  </div>
+
+  <label class="fab" aria-label="Add books" title="Add books">
+    <input id="fileInput" type="file" multiple hidden>
+    <span>+</span>
+  </label>
+  <div id="status" class="status hidden"></div>
+</section>
+
+<!-- READER -->
+<section id="reader" class="view hidden">
+  <div id="viewer"></div>
+
+  <div id="tapHint" class="tap-hint hidden">
+    <div>‹ Prev</div><div>Menu</div><div>Next ›</div>
+  </div>
+
+  <header id="rTop" class="r-bar r-top">
+    <button id="backBtn" class="icon-btn" aria-label="Back to library">←</button>
+    <div class="r-title"><div id="rTitle"></div><div id="rChapter" class="muted"></div></div>
+    <button id="bookmarkBtn" class="icon-btn" aria-label="Bookmark">☆</button>
+    <button id="tocBtn" class="icon-btn" aria-label="Contents">☰</button>
+    <button id="settingsBtn" class="icon-btn" aria-label="Display settings">Aa</button>
+  </header>
+
+  <footer id="rBottom" class="r-bar r-bottom">
+    <input id="progress" type="range" min="0" max="1000" value="0" aria-label="Book progress">
+    <div class="r-meta"><span id="pct">0%</span><span id="pageInfo" class="muted"></span></div>
+  </footer>
+
+  <div id="mini" class="mini"><span id="miniChapter"></span><span id="miniPct"></span></div>
+
+  <!-- Contents / bookmarks panel -->
+  <aside id="tocPanel" class="panel hidden">
+    <div class="panel-head">
+      <div class="tabs">
+        <button class="tab active" data-tab="toc">Contents</button>
+        <button class="tab" data-tab="marks">Bookmarks</button>
+        <button class="tab" data-tab="find">Search</button>
+      </div>
+      <button class="icon-btn close" data-close="tocPanel" aria-label="Close">✕</button>
+    </div>
+    <div id="tab-toc" class="panel-body"></div>
+    <div id="tab-marks" class="panel-body hidden"></div>
+    <div id="tab-find" class="panel-body hidden">
+      <form id="findForm" class="find-form"><input id="findInput" type="search" placeholder="Find in book"><button>Go</button></form>
+      <div id="findResults"></div>
+    </div>
+  </aside>
+
+  <!-- Settings sheet -->
+  <aside id="settingsPanel" class="sheet hidden">
+    <div class="panel-head"><b>Display</b><button class="icon-btn close" data-close="settingsPanel" aria-label="Close">✕</button></div>
+    <div class="row">
+      <span>Theme</span>
+      <div class="seg" id="themeSeg">
+        <button data-v="light" class="sw sw-light">Day</button>
+        <button data-v="sepia" class="sw sw-sepia">Sepia</button>
+        <button data-v="dark" class="sw sw-dark">Night</button>
+        <button data-v="black" class="sw sw-black">Black</button>
+      </div>
+    </div>
+    <div class="row">
+      <span>Text size</span>
+      <div class="stepper"><button id="fsDown">A−</button><span id="fsVal">100%</span><button id="fsUp">A+</button></div>
+    </div>
+    <div class="row">
+      <span>Line spacing</span>
+      <div class="stepper"><button id="lhDown">−</button><span id="lhVal">1.5</span><button id="lhUp">+</button></div>
+    </div>
+    <div class="row">
+      <span>Margins</span>
+      <div class="stepper"><button id="mDown">−</button><span id="mVal">M</span><button id="mUp">+</button></div>
+    </div>
+    <div class="row">
+      <span>Font</span>
+      <select id="fontSel">
+        <option value="">Book default</option>
+        <option value="Georgia, 'Times New Roman', serif">Serif</option>
+        <option value="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">Sans</option>
+        <option value="'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', serif">Nastaliq (Urdu)</option>
+        <option value="ui-monospace, Menlo, monospace">Mono</option>
+      </select>
+    </div>
+    <div class="row">
+      <span>Layout</span>
+      <div class="seg" id="flowSeg">
+        <button data-v="paginated">Pages</button>
+        <button data-v="scrolled-doc">Scroll</button>
+      </div>
+    </div>
+    <div class="row">
+      <span>Justify text</span>
+      <input type="checkbox" id="justifyChk" class="toggle">
+    </div>
+    <div class="row">
+      <span>Keep screen on</span>
+      <input type="checkbox" id="wakeChk" class="toggle">
+    </div>
+    <p class="muted small hint">Tap the left or right edge, or swipe, to turn pages. Tap the middle for the menu.</p>
+  </aside>
+
+  <div id="loading" class="loading hidden"><div class="spinner"></div><div id="loadingText">Opening…</div></div>
+</section>
+
+<!-- book long-press menu -->
+<div id="bookMenu" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="bmTitle"></h3>
+    <p id="bmInfo" class="muted small"></p>
+    <button id="bmOpen" class="btn primary">Read</button>
+    <button id="bmReset" class="btn">Mark as unread</button>
+    <button id="bmDelete" class="btn danger">Remove from device</button>
+    <button id="bmCancel" class="btn ghost">Cancel</button>
+  </div>
+</div>
+
+<script src="lib/jszip.min.js"></script>
+<script src="lib/epub.min.js"></script>
+<script src="db.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
