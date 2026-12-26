@@ -1,4 +1,4 @@
-/* Alam Reader — ad-free offline EPUB reader. All books stay on the device (IndexedDB). */
+/* Alam Reader — ad-free offline EPUB and PDF reader. All books stay on the device (IndexedDB). */
 (() => {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -6,7 +6,7 @@
 
   // ---------- settings ----------
   const DEFAULTS = { theme: 'light', fontSize: 100, lineHeight: 1.5, margin: 1, font: '', flow: 'paginated',
-    justify: false, wake: false, sort: 'recent', spread: true };
+    justify: false, wake: false, sort: 'recent', spread: true, pdfFlow: 'scrolled-doc' };
   const MARGINS = [6, 16, 30, 52];
   const MARGIN_LABEL = ['XS', 'S', 'M', 'L'];
   let S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('ar-settings') || '{}'));
@@ -57,7 +57,7 @@
     files = Array.from(files || []);
     if (!files.length) return;
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    let ok = 0, dup = 0, bad = 0;
+    let ok = 0, dup = 0, bad = 0, locked = 0;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       status(`Adding ${i + 1}/${files.length}: ${f.name}`, 0);
@@ -65,24 +65,28 @@
         const r = await importOne(f);
         if (r === 'dup') dup++; else ok++;
       } catch (e) {
-        console.error(e); bad++;
+        if (e && e.name === 'PasswordException') locked++;
+        else { console.error(e); bad++; }
       }
     }
     const parts = [];
     if (ok) parts.push(`${ok} added`);
     if (dup) parts.push(`${dup} already in library`);
-    if (bad) parts.push(`${bad} could not be read (EPUB only)`);
+    if (locked) parts.push(`${locked} skipped (password needed)`);
+    if (bad) parts.push(`${bad} could not be read (EPUB or PDF only)`);
     status(parts.join(' · ') || 'Nothing added', 4000);
     renderLibrary();
   }
 
   async function importOne(file) {
     const buf = await file.arrayBuffer();
+    const pdf = PDFKit.isPdf(buf);
     // EPUB is a zip: must start with "PK"
-    const sig = new Uint8Array(buf, 0, 2);
-    if (sig[0] !== 0x50 || sig[1] !== 0x4b) throw new Error('Not an EPUB/zip');
+    const sig = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+    if (!pdf && (sig[0] !== 0x50 || sig[1] !== 0x4b)) throw new Error('Not an EPUB or PDF');
     const id = await hashBuffer(buf);
     if (await DB.get('books', id)) return 'dup';
+    if (pdf) return importPdf(file, buf, id);
 
     const book = ePub(buf.slice(0));
     let meta = {}, cover = null;
@@ -99,6 +103,19 @@
       id, title, author: (meta.creator || '').trim(), lang: meta.language || '', cover,
       size: buf.byteLength, fileName: file.name, added: Date.now(), lastRead: 0, pct: 0, cfi: null,
       locations: null, bookmarks: [],
+    });
+    return 'ok';
+  }
+
+  const askPdfPassword = (wrong) => prompt(wrong ? 'Wrong password. Try again:' : 'This PDF is protected. Enter its password to open it:');
+
+  async function importPdf(file, buf, id) {
+    const info = await PDFKit.inspect(buf.slice(0), file.name, askPdfPassword);
+    await DB.put('files', { id, data: new Blob([buf], { type: 'application/pdf' }) });
+    await DB.put('books', {
+      id, type: 'pdf', title: info.title, author: info.author, lang: '', cover: info.cover,
+      size: buf.byteLength, fileName: file.name, added: Date.now(), lastRead: 0, pct: 0, cfi: null,
+      locations: null, bookmarks: [], pages: info.pages, page: 1, frac: 0, zoom: 1,
     });
     return 'ok';
   }
@@ -150,7 +167,8 @@
       return `<div class="book" data-id="${b.id}">
         <div class="cover">${url ? `<img src="${url}" alt="" loading="lazy">` : placeholder(b)}
           ${pct > 0 ? `<div class="bar" style="width:${pct}%"></div>` : ''}
-          ${!b.lastRead ? '<span class="badge">NEW</span>' : ''}${pct >= 99 ? '<span class="badge">DONE</span>' : ''}</div>
+          ${!b.lastRead ? '<span class="badge">NEW</span>' : ''}${pct >= 99 ? '<span class="badge">DONE</span>' : ''}
+          ${b.type === 'pdf' ? '<span class="fmt">PDF</span>' : ''}</div>
         <div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}${pct > 0 && pct < 99 ? ' · ' + pct + '%' : ''}</div>
       </div>`;
     }).join('');
@@ -202,7 +220,8 @@
     const b = libBooks.find(x => x.id === id); if (!b) return;
     menuId = id;
     $('#bmTitle').textContent = b.title;
-    $('#bmInfo').textContent = [b.author, (b.size / 1048576).toFixed(1) + ' MB', Math.round((b.pct || 0) * 100) + '% read',
+    $('#bmInfo').textContent = [b.author, b.type === 'pdf' ? 'PDF' + (b.pages ? ', ' + b.pages + ' pages' : '') : 'EPUB',
+      (b.size / 1048576).toFixed(1) + ' MB', Math.round((b.pct || 0) * 100) + '% read',
       (b.bookmarks || []).length + ' bookmarks'].filter(Boolean).join(' · ');
     $('#bookMenu').classList.remove('hidden');
   }
@@ -211,7 +230,7 @@
   $('#bookMenu').addEventListener('click', (e) => { if (e.target.id === 'bookMenu') hideMenu(); });
   $('#bmOpen').onclick = () => { hideMenu(); openBook(menuId); };
   $('#bmReset').onclick = async () => {
-    const b = await DB.get('books', menuId); b.cfi = null; b.pct = 0; b.lastRead = 0;
+    const b = await DB.get('books', menuId); b.cfi = null; b.pct = 0; b.lastRead = 0; b.page = 1; b.frac = 0;
     await DB.put('books', b); hideMenu(); renderLibrary();
   };
   $('#bmDelete').onclick = async () => {
@@ -224,6 +243,9 @@
 
   // ---------- reader ----------
   let book = null, rendition = null, rec = null, toc = [], loc = null, locReady = false, openSeq = 0;
+  let pdfv = null;                                   // the open PDF (see pdfview.js); null while an EPUB is open
+  const isPdf = () => !!(rec && rec.type === 'pdf');
+  const flow = () => (isPdf() ? S.pdfFlow : S.flow);
 
   const persist = debounce(async () => { if (rec) await DB.put('books', rec); }, 800);
 
@@ -234,11 +256,14 @@
     if (!rec || !file) { status('Book file missing'); return; }
     $('#library').classList.add('hidden');
     $('#reader').classList.remove('hidden');
+    $('#status').classList.add('hidden');
     $('#loading').classList.remove('hidden');
     $('#loadingText').textContent = 'Opening…';
     $('#rTitle').textContent = rec.title;
     $('#rChapter').textContent = rec.author || '';
     if (!history.state || !history.state.reader) history.pushState({ reader: 1 }, '');
+    $('#reader').classList.toggle('is-pdf', rec.type === 'pdf');
+    if (rec.type === 'pdf') return openPdf(file, seq);
 
     try {
       book = ePub(await file.data.arrayBuffer());
@@ -257,14 +282,68 @@
     } finally {
       $('#loading').classList.add('hidden');
     }
+    afterOpen();
+    setupLocations(seq);
+  }
+
+  function afterOpen() {
     rec.lastRead = Date.now(); persist();
     showChrome(true); setTimeout(() => { if (!panelOpen()) showChrome(false); }, 1800);
-    if (!localStorage.getItem('ar-hinted')) {
+    if (!localStorage.getItem('ar-hinted') && flow() === 'paginated') {
       localStorage.setItem('ar-hinted', '1');
       $('#tapHint').classList.remove('hidden'); setTimeout(() => $('#tapHint').classList.add('hidden'), 3500);
     }
-    setupLocations(seq);
     if (S.wake) wake(true);
+  }
+
+  // ---------- PDF ----------
+  async function openPdf(file, seq) {
+    try {
+      const vw = $('#viewer'); vw.style.left = '0px'; vw.style.right = '0px';
+      const v = await PDFKit.openView(vw, await file.data.arrayBuffer(),
+        { page: rec.page || 1, frac: rec.frac || 0, zoom: rec.zoom || 1, flow: S.pdfFlow, spread: S.spread },
+        { askPassword: askPdfPassword, onPage: onPdfPage, onTap: handleTap,
+          onSwipe: (d) => (d === 'next' ? next() : prev()), onZoom: onPdfZoom });
+      if (seq !== openSeq) { v.destroy(); return; }
+      pdfv = v;
+      toc = [];
+      v.outline().then((o) => { if (pdfv === v) { toc = o; onPdfPage(); } });
+      onPdfPage();
+    } catch (e) {
+      console.error(e);
+      if (seq !== openSeq) return;
+      status('Could not open this PDF: ' + (e.message || e), 5000);
+      closeBook();
+      return;
+    } finally {
+      $('#loading').classList.add('hidden');
+    }
+    afterOpen();
+  }
+
+  const pdfSection = (page) => { let best = null; for (const t of toc) if (t.page && t.page <= page) best = t; return best; };
+
+  function onPdfPage() {
+    if (!pdfv || !rec) return;
+    const p = pdfv.position(), n = pdfv.pages, shown = pdfv.visible(), last = shown[shown.length - 1];
+    rec.page = p.page; rec.frac = p.frac; rec.pages = n; rec.lastRead = Date.now();
+    rec.pct = (n < 2 || last >= n) ? 1 : Math.min(0.985, (p.page - 1) / (n - 1));
+    $('#progress').disabled = false;
+    $('#progress').value = Math.round(rec.pct * 1000);
+    const label = shown.length > 1 ? shown[0] + '–' + last : String(p.page);
+    $('#pct').textContent = Math.round(rec.pct * 100) + '%';
+    $('#miniPct').textContent = label + ' / ' + n;
+    $('#pageInfo').textContent = `Page ${label} of ${n}`;
+    const sec = pdfSection(p.page);
+    $('#rChapter').textContent = (sec && sec.label) || rec.author || '';
+    $('#miniChapter').textContent = sec ? sec.label : '';
+    updateBookmarkBtn();
+    persist();
+  }
+
+  function onPdfZoom(z) {
+    if (rec) { rec.zoom = z; persist(); }
+    if (!$('#settingsPanel').classList.contains('hidden')) syncSettingsUI();
   }
 
   async function displayAt(cfi) {
@@ -387,10 +466,13 @@
 
   async function closeBook() {
     openSeq++;
+    if (pdfv && rec) { const p = pdfv.position(); rec.page = p.page; rec.frac = p.frac; rec.zoom = pdfv.zoom; }
     if (rec) await DB.put('books', rec);
     try { if (book) book.destroy(); } catch (_) {}
-    book = null; rendition = null; loc = null; locReady = false;
+    try { if (pdfv) pdfv.destroy(); } catch (_) {}
+    book = null; rendition = null; loc = null; locReady = false; pdfv = null; toc = [];
     $('#viewer').innerHTML = '';
+    $('#reader').classList.remove('is-pdf');
     closePanels();
     wake(false);
     $('#reader').classList.add('hidden');
@@ -410,8 +492,8 @@
   }
 
   // ---------- navigation & gestures ----------
-  const next = () => rendition && rendition.next();
-  const prev = () => rendition && rendition.prev();
+  const next = () => (pdfv ? pdfv.next() : rendition && rendition.next());
+  const prev = () => (pdfv ? pdfv.prev() : rendition && rendition.prev());
 
   const chromeOn = () => !$('#reader').classList.contains('chrome-off');
   function showChrome(on) { $('#reader').classList.toggle('chrome-off', !on); }
@@ -420,7 +502,7 @@
 
   function handleTap(xRatio) {
     if (panelOpen()) { closePanels(); return; }
-    if (S.flow !== 'paginated') { showChrome(!chromeOn()); return; }
+    if (flow() !== 'paginated') { showChrome(!chromeOn()); return; }
     if (xRatio < 0.28) { if (chromeOn()) showChrome(false); prev(); }
     else if (xRatio > 0.72) { if (chromeOn()) showChrome(false); next(); }
     else showChrome(!chromeOn());
@@ -428,12 +510,13 @@
 
   let touch = null, swiped = false;
   function onTouchStart(e) {
+    if (isPdf()) return;                 // a PDF handles its own touches (pdfview.js)
     const t = e.changedTouches[0];
     touch = { x: t.screenX, y: t.screenY, time: Date.now() };
     swiped = false;
   }
   function onTouchEnd(e) {
-    if (!touch) return;
+    if (!touch || isPdf()) return;
     const t = e.changedTouches[0];
     const dx = t.screenX - touch.x, dy = t.screenY - touch.y, dt = Date.now() - touch.time;
     touch = null;
@@ -454,7 +537,7 @@
     handleTap(x / vw);
   }
   // taps / swipes in margins outside the iframe
-  $('#viewer').addEventListener('click', (e) => { if (e.target.tagName !== 'IFRAME') handleTap(e.clientX / window.innerWidth); });
+  $('#viewer').addEventListener('click', (e) => { if (!isPdf() && e.target.tagName !== 'IFRAME') handleTap(e.clientX / window.innerWidth); });
   $('#viewer').addEventListener('touchstart', onTouchStart, { passive: true });
   $('#viewer').addEventListener('touchend', onTouchEnd, { passive: true });
 
@@ -473,12 +556,15 @@
   });
   $('#backBtn').onclick = () => history.back();
 
+  const sliderPage = (v) => 1 + Math.round((v / 1000) * (pdfv.pages - 1));
   $('#progress').addEventListener('input', (e) => {
+    if (pdfv) { $('#pct').textContent = `Page ${sliderPage(e.target.value)} of ${pdfv.pages}`; return; }
     if (!locReady) return;
     const p = e.target.value / 1000;
     $('#pct').textContent = Math.round(p * 100) + '%';
   });
   $('#progress').addEventListener('change', (e) => {
+    if (pdfv) { pdfv.goTo(sliderPage(e.target.value)); return; }
     if (!locReady) return;
     const cfi = book.locations.cfiFromPercentage(e.target.value / 1000);
     if (cfi) rendition.display(cfi);
@@ -492,8 +578,10 @@
     if (crossed) reflow(); else rendition.resize();
   }, 300));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (rec && book) DB.put('books', rec); }
-    else if (S.wake && book) wake(true);
+    if (document.hidden) {
+      if (pdfv && rec) { const p = pdfv.position(); rec.page = p.page; rec.frac = p.frac; }
+      if (rec && (book || pdfv)) DB.put('books', rec);
+    } else if (S.wake && (book || pdfv)) wake(true);
   });
 
   // ---------- contents / bookmarks / search panel ----------
@@ -506,28 +594,42 @@
   $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.add('hidden'));
 
   function renderToc() {
-    const cur = loc ? chapterFor(loc.start.index) : null;
+    const cur = pdfv ? pdfSection(pdfv.position().page) : (loc ? chapterFor(loc.start.index) : null);
     $('#tab-toc').innerHTML = toc.length ? toc.map((t, i) =>
       `<button class="toc-item ${t.depth === 1 ? 'sub' : t.depth > 1 ? 'sub2' : ''} ${t === cur ? 'current' : ''}" data-i="${i}">${esc(t.label || 'Untitled')}</button>`
     ).join('') : '<div class="empty-note">This book has no table of contents.</div>';
-    $$('#tab-toc .toc-item').forEach(b => b.onclick = () => { closePanels(); showChrome(false); rendition.display(toc[b.dataset.i].href); });
+    $$('#tab-toc .toc-item').forEach(b => b.onclick = async () => {
+      const t = toc[b.dataset.i];
+      closePanels(); showChrome(false);
+      if (pdfv) { const v = pdfv, pg = t.page || await v.destPage(t.dest); if (pg && pdfv === v) v.goTo(pg); }
+      else rendition.display(t.href);
+    });
     const curEl = $('#tab-toc .current'); if (curEl) curEl.scrollIntoView({ block: 'center' });
   }
 
   function renderMarks() {
-    const marks = (rec.bookmarks || []).slice().sort((a, b) => a.pct - b.pct);
-    $('#tab-marks').innerHTML = marks.length ? marks.map(m =>
-      `<div class="mark"><button class="toc-item" data-cfi="${esc(m.cfi)}">${esc(m.label || 'Bookmark')}
-        <small>${m.pct != null ? Math.round(m.pct * 100) + '% · ' : ''}${new Date(m.created).toLocaleDateString()}${m.text ? ' · “' + esc(m.text) + '…”' : ''}</small></button>
-        <button class="icon-btn" data-del="${esc(m.cfi)}" aria-label="Delete bookmark">🗑</button></div>`
+    const marks = (rec.bookmarks || []).slice().sort((a, b) => (a.page || 0) - (b.page || 0) || a.pct - b.pct);
+    $('#tab-marks').innerHTML = marks.length ? marks.map((m, i) =>
+      `<div class="mark"><button class="toc-item" data-go="${i}">${esc(m.label || 'Bookmark')}
+        <small>${m.page ? 'Page ' + m.page + ' · ' : (m.pct != null ? Math.round(m.pct * 100) + '% · ' : '')}${new Date(m.created).toLocaleDateString()}${m.text ? ' · “' + esc(m.text) + '…”' : ''}</small></button>
+        <button class="icon-btn" data-del="${i}" aria-label="Delete bookmark">🗑</button></div>`
     ).join('') : '<div class="empty-note">No bookmarks yet. Tap ☆ while reading to add one.</div>';
-    $$('#tab-marks [data-cfi]').forEach(b => b.onclick = () => { closePanels(); showChrome(false); rendition.display(b.dataset.cfi); });
+    $$('#tab-marks [data-go]').forEach(b => b.onclick = () => {
+      const m = marks[b.dataset.go];
+      closePanels(); showChrome(false);
+      if (pdfv) pdfv.goTo(m.page); else rendition.display(m.cfi);
+    });
     $$('#tab-marks [data-del]').forEach(b => b.onclick = () => {
-      rec.bookmarks = rec.bookmarks.filter(m => m.cfi !== b.dataset.del); persist(); renderMarks(); updateBookmarkBtn();
+      const m = marks[b.dataset.del];
+      rec.bookmarks = rec.bookmarks.filter(x => x !== m); persist(); renderMarks(); updateBookmarkBtn();
     });
   }
 
   function currentMark() {
+    if (pdfv) {
+      const shown = pdfv.visible();
+      return (rec.bookmarks || []).find(m => shown.indexOf(m.page) > -1) || null;
+    }
     if (!loc || !rec.bookmarks || !rec.bookmarks.length) return null;
     const cfi = new ePub.CFI();
     return rec.bookmarks.find(m => {
@@ -540,11 +642,16 @@
     $('#bookmarkBtn').style.color = on ? 'var(--accent)' : '';
   }
   $('#bookmarkBtn').onclick = async () => {
-    if (!loc) return;
+    if (!pdfv && !loc) return;
     const existing = currentMark();
     rec.bookmarks = rec.bookmarks || [];
     if (existing) {
       rec.bookmarks = rec.bookmarks.filter(m => m !== existing); status('Bookmark removed', 1200);
+    } else if (pdfv) {
+      const v = pdfv, r = rec, page = v.position().page, sec = pdfSection(page);
+      const text = await v.snippet(page);
+      r.bookmarks.push({ page, label: sec && sec.label ? sec.label : 'Page ' + page, pct: r.pct, created: Date.now(), text });
+      status('Bookmarked', 1200);
     } else {
       let text = '';
       try { const r = await book.getRange(loc.start.cfi); text = (r && r.toString() || '').trim().slice(0, 60); } catch (_) {}
@@ -561,6 +668,7 @@
     const out = $('#findResults');
     if (q.length < 2) { out.innerHTML = '<div class="empty-note">Type at least 2 letters.</div>'; return; }
     out.innerHTML = '<div class="empty-note">Searching…</div>';
+    if (pdfv) { findInPdf(q, out); return; }
     const results = [];
     const thisBook = book;
     for (const item of book.spine.spineItems) {
@@ -589,12 +697,31 @@
     });
   });
 
+  async function findInPdf(q, out) {
+    const v = pdfv;
+    const results = await v.search(q, (n) => { if (pdfv === v) out.innerHTML = `<div class="empty-note">Searching… page ${n} of ${v.pages}</div>`; });
+    if (pdfv !== v || !results) return;
+    if (!results.length) {
+      out.innerHTML = `<div class="empty-note">No matches for “${esc(q)}”.${results.noText ? '<br>This PDF looks like a scan with no searchable text.' : ''}</div>`;
+      return;
+    }
+    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + ')', 'ig');
+    out.innerHTML = `<div class="empty-note" style="padding:6px 18px;text-align:left">${results.length}${results.length >= 200 ? '+' : ''} matches</div>` +
+      results.map((r, i) => `<button class="toc-item find-hit" data-i="${i}">${esc(r.excerpt).replace(re, '<mark>$1</mark>')}<small class="muted" style="display:block">Page ${r.page}</small></button>`).join('');
+    $$('#findResults .find-hit').forEach(b => b.onclick = () => {
+      const r = results[b.dataset.i];
+      closePanels(); showChrome(false);
+      v.goTo(r.page); v.highlight(r);
+    });
+  }
+
   // ---------- settings panel ----------
   $('#settingsBtn').onclick = () => { syncSettingsUI(); $('#settingsPanel').classList.remove('hidden'); };
   function syncSettingsUI() {
     $$('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.theme));
-    $$('#flowSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.flow));
-    $('#fsVal').textContent = S.fontSize + '%';
+    $$('#flowSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === flow()));
+    $('#fsLabel').textContent = isPdf() ? 'Zoom' : 'Text size';
+    $('#fsVal').textContent = isPdf() ? Math.round((pdfv ? pdfv.zoom : 1) * 100) + '%' : S.fontSize + '%';
     $('#lhVal').textContent = S.lineHeight.toFixed(1);
     $('#mVal').textContent = MARGIN_LABEL[S.margin];
     $('#fontSel').value = S.font;
@@ -602,11 +729,21 @@
     $('#wakeChk').checked = S.wake;
     $('#spreadChk').checked = S.spread;
   }
-  const change = (fn, relayout) => { fn(); saveSettings(); syncSettingsUI(); applyAppTheme(); if (relayout) reflow(); else restyle(); };
+  const change = (fn, relayout) => {
+    fn(); saveSettings(); syncSettingsUI(); applyAppTheme();
+    if (isPdf()) { if (pdfv) pdfv.setSpread(S.spread); return; }   // PDF pages follow the theme through CSS
+    if (relayout) reflow(); else restyle();
+  };
   $$('#themeSeg button').forEach(b => b.onclick = () => change(() => S.theme = b.dataset.v));
-  $$('#flowSeg button').forEach(b => b.onclick = () => { if (S.flow !== b.dataset.v) change(() => S.flow = b.dataset.v, true); });
-  $('#fsDown').onclick = () => change(() => S.fontSize = Math.max(60, S.fontSize - 10));
-  $('#fsUp').onclick = () => change(() => S.fontSize = Math.min(250, S.fontSize + 10));
+  $$('#flowSeg button').forEach(b => b.onclick = () => {
+    if (isPdf()) {
+      if (S.pdfFlow !== b.dataset.v) { S.pdfFlow = b.dataset.v; saveSettings(); if (pdfv) pdfv.setFlow(S.pdfFlow); syncSettingsUI(); }
+      return;
+    }
+    if (S.flow !== b.dataset.v) change(() => S.flow = b.dataset.v, true);
+  });
+  $('#fsDown').onclick = () => { if (isPdf()) { if (pdfv) pdfv.zoomStep(-1); syncSettingsUI(); } else change(() => S.fontSize = Math.max(60, S.fontSize - 10)); };
+  $('#fsUp').onclick = () => { if (isPdf()) { if (pdfv) pdfv.zoomStep(1); syncSettingsUI(); } else change(() => S.fontSize = Math.min(250, S.fontSize + 10)); };
   $('#lhDown').onclick = () => change(() => S.lineHeight = Math.max(1.0, +(S.lineHeight - 0.1).toFixed(1)));
   $('#lhUp').onclick = () => change(() => S.lineHeight = Math.min(2.4, +(S.lineHeight + 0.1).toFixed(1)));
   $('#mDown').onclick = () => { if (S.margin > 0) change(() => S.margin--, true); };
@@ -633,5 +770,13 @@
   renderLibrary().then(drainInbox);
   if (location.search.includes('shared')) history.replaceState({ lib: 1 }, '', location.pathname);
 
-  window.__ar = { importFiles, openBook, closeBook }; // for testing
+  // desktop: "Open with" on an installed app hands the files over here
+  if ('launchQueue' in window && window.launchQueue.setConsumer) {
+    window.launchQueue.setConsumer(async (params) => {
+      if (!params.files || !params.files.length) return;
+      try { importFiles(await Promise.all(params.files.map(h => h.getFile()))); } catch (e) { console.warn('launch', e); }
+    });
+  }
+
+  window.__ar = { importFiles, openBook, closeBook, get pdf() { return pdfv; } }; // for testing
 })();

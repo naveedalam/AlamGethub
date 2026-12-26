@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f3a34">
-<meta name="description" content="Ad-free EPUB reader. Your books stay on your phone.">
+<meta name="description" content="Ad-free EPUB and PDF reader. Your books stay on your phone.">
 <title>Alam Reader</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -34,16 +34,18 @@
   <div id="empty" class="empty hidden">
     <div class="empty-art">📚</div>
     <h2>Your shelf is empty</h2>
-    <p>Tap <b>+</b> to add EPUB files from your phone (Downloads, Z-Library folder, Drive…).</p>
+    <p>Tap <b>+</b> to add EPUB or PDF files from your phone (Downloads, Documents, Drive…).</p>
     <p class="muted">Books are stored only on this device. No account, no ads, no tracking.</p>
   </div>
+
+  <footer class="lib-foot"><a href="privacy.html">Privacy policy</a> · Alam Reader 1.1</footer>
 
   <label class="fab" aria-label="Add books" title="Add books">
     <input id="fileInput" type="file" multiple hidden>
     <span>+</span>
   </label>
-  <div id="status" class="status hidden"></div>
 </section>
+<div id="status" class="status hidden" role="status"></div>
 
 <!-- READER -->
 <section id="reader" class="view hidden">
@@ -99,18 +101,18 @@
       </div>
     </div>
     <div class="row">
-      <span>Text size</span>
+      <span id="fsLabel">Text size</span>
       <div class="stepper"><button id="fsDown">A−</button><span id="fsVal">100%</span><button id="fsUp">A+</button></div>
     </div>
-    <div class="row">
+    <div class="row epub-only">
       <span>Line spacing</span>
       <div class="stepper"><button id="lhDown">−</button><span id="lhVal">1.5</span><button id="lhUp">+</button></div>
     </div>
-    <div class="row">
+    <div class="row epub-only">
       <span>Margins</span>
       <div class="stepper"><button id="mDown">−</button><span id="mVal">M</span><button id="mUp">+</button></div>
     </div>
-    <div class="row">
+    <div class="row epub-only">
       <span>Font</span>
       <select id="fontSel">
         <option value="">Book default</option>
@@ -127,7 +129,7 @@
         <button data-v="scrolled-doc">Scroll</button>
       </div>
     </div>
-    <div class="row">
+    <div class="row epub-only">
       <span>Justify text</span>
       <input type="checkbox" id="justifyChk" class="toggle">
     </div>
@@ -140,6 +142,7 @@
       <input type="checkbox" id="wakeChk" class="toggle">
     </div>
     <p class="muted small hint">Tap the left or right edge, or swipe, to turn pages. Tap the middle for the menu.</p>
+    <p class="muted small hint pdf-only">PDF: pinch or double-tap to zoom. The Night and Black themes show the pages in dark colours.</p>
   </aside>
 
   <div id="loading" class="loading hidden"><div class="spinner"></div><div id="loadingText">Opening…</div></div>
@@ -160,6 +163,7 @@
 <script src="lib/jszip.min.js"></script>
 <script src="lib/epub.min.js"></script>
 <script src="db.js"></script>
+<script src="pdfview.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
